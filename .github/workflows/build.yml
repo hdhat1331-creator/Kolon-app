@@ -1,0 +1,80 @@
+name: Build MultiClone APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ "main", "master" ]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Extract project ZIP when provided
+        shell: bash
+        run: |
+          if [ -f "MultiClone-Android.zip" ]; then
+            mkdir -p extracted-project
+            unzip -q MultiClone-Android.zip -d extracted-project
+            ROOT="$(find extracted-project -name settings.gradle.kts -print -quit)"
+            if [ -z "$ROOT" ]; then
+              echo "ERROR: settings.gradle.kts was not found in MultiClone-Android.zip" >&2
+              exit 1
+            fi
+            echo "PROJECT_DIR=$(dirname "$ROOT")" >> "$GITHUB_ENV"
+          elif [ -f "settings.gradle.kts" ]; then
+            echo "PROJECT_DIR=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+          else
+            ROOT="$(find . -mindepth 2 -name settings.gradle.kts -not -path './.git/*' -print -quit)"
+            if [ -z "$ROOT" ]; then
+              echo "ERROR: Could not find the Android project root." >&2
+              exit 1
+            fi
+            echo "PROJECT_DIR=$(dirname "$ROOT")" >> "$GITHUB_ENV"
+          fi
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+          validate-wrappers: false
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
+        run: |
+          sdkmanager --install "platforms;android-35" "build-tools;35.0.0"
+          yes | sdkmanager --licenses >/dev/null || true
+
+      - name: Verify project files
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          test -f settings.gradle.kts
+          test -f app/build.gradle.kts
+          test -f app/src/main/AndroidManifest.xml
+          test -f app/src/main/java/com/multiclone/app/MainActivity.kt
+
+      - name: Build debug APK
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: gradle assembleDebug --no-daemon --stacktrace
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MultiClone-debug-apk
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+          
